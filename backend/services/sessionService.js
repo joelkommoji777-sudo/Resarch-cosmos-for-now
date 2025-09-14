@@ -1,15 +1,26 @@
 const crypto = require('crypto');
 const supabaseService = require('./supabaseService');
+const { createClient } = require('@supabase/supabase-js');
+
+// Create Supabase client for session operations
+const supabaseUrl = process.env.SUPABASE_URL;
+const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 
 class SessionService {
   constructor() {
     this.sessions = new Map(); // In-memory session cache
-    this.useDatabase = false;
+    this.useDatabase = supabaseService.isConnected;
     
-    // Check database connection after a short delay
+    console.log(`🔄 SessionService initialized with ${this.useDatabase ? 'Supabase database' : 'in-memory storage'}`);
+    
+    // Check database connection after a short delay to update if needed
     setTimeout(() => {
+      const wasUsingDatabase = this.useDatabase;
       this.useDatabase = supabaseService.isConnected;
-      console.log(`🔄 SessionService initialized with ${this.useDatabase ? 'Supabase database' : 'in-memory storage'}`);
+      if (wasUsingDatabase !== this.useDatabase) {
+        console.log(`🔄 SessionService database connection changed to ${this.useDatabase ? 'Supabase database' : 'in-memory storage'}`);
+      }
     }, 1000);
   }
 
@@ -24,6 +35,11 @@ class SessionService {
       const sessionToken = this.generateSessionToken();
       const expiresAt = new Date(Date.now() + (expiresInHours * 60 * 60 * 1000));
       
+      console.log('🔑 Creating session for user:', userId);
+      console.log('🔑 Generated session token:', sessionToken);
+      console.log('🔑 Session token length:', sessionToken.length);
+      console.log('🔑 Session expires at:', expiresAt.toISOString());
+      
       const sessionData = {
         id: crypto.randomUUID(),
         user_id: userId,
@@ -34,9 +50,13 @@ class SessionService {
       };
 
       // Store in database if available
+      console.log('🔑 Database connection status:', this.useDatabase);
+      console.log('🔑 Supabase service connected:', supabaseService.isConnected);
+      
       if (this.useDatabase) {
+        console.log('🔑 Storing session in database...');
         try {
-          const { data, error } = await supabaseService.supabase
+          const { data, error } = await supabase
             .from('user_sessions')
             .insert([sessionData])
             .select()
@@ -47,6 +67,7 @@ class SessionService {
           // Cache in memory
           this.sessions.set(sessionToken, data);
           console.log(`✅ Session created in database for user ${userId}`);
+          console.log('🔑 Session data:', data);
           return data;
         } catch (dbError) {
           console.error('Database session creation failed:', dbError);
@@ -55,8 +76,11 @@ class SessionService {
       }
 
       // Fallback to in-memory storage
+      console.log('🔑 Storing session in memory...');
       this.sessions.set(sessionToken, sessionData);
       console.log(`📝 Session created in-memory for user ${userId}`);
+      console.log('🔑 Session data:', sessionData);
+      console.log('🔑 Sessions map size:', this.sessions.size);
       return sessionData;
 
     } catch (error) {
@@ -68,13 +92,18 @@ class SessionService {
   // Validate and get session data
   async getSession(sessionToken) {
     try {
+      console.log('🔍 SessionService.getSession called with token:', sessionToken ? `${sessionToken.substring(0, 8)}...` : 'None');
+      console.log('🔍 SessionService.getSession - token length:', sessionToken ? sessionToken.length : 0);
+      
       // First check in-memory cache
       let session = this.sessions.get(sessionToken);
+      console.log('🔍 SessionService.getSession - found in cache:', !!session);
 
       // If not in cache and database is available, try database
       if (!session && this.useDatabase) {
+        console.log('🔍 SessionService.getSession - checking database...');
         try {
-          const { data, error } = await supabaseService.supabase
+          const { data, error } = await supabase
             .from('user_sessions')
             .select('*')
             .eq('session_token', sessionToken)
@@ -86,6 +115,9 @@ class SessionService {
             session = data;
             // Cache in memory
             this.sessions.set(sessionToken, session);
+            console.log('🔍 SessionService.getSession - found in database and cached');
+          } else {
+            console.log('🔍 SessionService.getSession - not found in database');
           }
         } catch (dbError) {
           console.error('Database session retrieval failed:', dbError);
@@ -93,6 +125,7 @@ class SessionService {
       }
 
       if (!session) {
+        console.log('🔍 SessionService.getSession - session not found');
         return null;
       }
 
@@ -255,7 +288,7 @@ class SessionService {
       // Get from database if available
       if (this.useDatabase) {
         try {
-          const { data, error } = await supabaseService.supabase
+          const { data, error } = await supabase
             .from('user_sessions')
             .select('*')
             .eq('user_id', userId)

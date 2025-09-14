@@ -4,6 +4,12 @@ const userService = require('../services/userService');
 // Middleware to authenticate users via session token
 const authenticateUser = async (req, res, next) => {
   try {
+    console.log('🔍 Auth middleware - Headers received:', {
+      authorization: req.headers.authorization,
+      'session-token': req.headers['session-token'],
+      cookies: req.cookies
+    });
+    
     // Get session token from various sources
     let sessionToken = null;
     
@@ -11,24 +17,31 @@ const authenticateUser = async (req, res, next) => {
     const authHeader = req.headers.authorization;
     if (authHeader && authHeader.startsWith('Bearer ')) {
       sessionToken = authHeader.substring(7);
+      console.log('🔑 Session token from Authorization header:', sessionToken ? `${sessionToken.substring(0, 8)}...` : 'None');
     }
     
     // 2. Check session-token header
     if (!sessionToken) {
       sessionToken = req.headers['session-token'];
+      console.log('🔑 Session token from session-token header:', sessionToken ? `${sessionToken.substring(0, 8)}...` : 'None');
     }
     
     // 3. Check query parameter (for testing)
     if (!sessionToken) {
       sessionToken = req.query.sessionToken;
+      console.log('🔑 Session token from query param:', sessionToken ? `${sessionToken.substring(0, 8)}...` : 'None');
     }
     
     // 4. Check cookies
     if (!sessionToken) {
       sessionToken = req.cookies?.sessionToken;
+      console.log('🔑 Session token from cookies:', sessionToken ? `${sessionToken.substring(0, 8)}...` : 'None');
     }
 
+    console.log('🔑 Final session token:', sessionToken ? `${sessionToken.substring(0, 8)}...` : 'None');
+
     if (!sessionToken) {
+      console.log('❌ No session token found in any source');
       return res.status(401).json({
         success: false,
         error: 'No session token provided',

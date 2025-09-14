@@ -4,13 +4,180 @@ const userService = require('../services/userService');
 const sessionService = require('../services/sessionService');
 const { authenticateUser, optionalAuth } = require('../middleware/auth');
 
-// POST /api/auth/login
-// Login user and create session
+// POST /api/auth/signup
+// Sign up new user with email and password
+router.post('/signup', async (req, res) => {
+  try {
+    console.log('Signup request received');
+    
+    const { email, password, name, grade, interests } = req.body;
+
+    if (!email || !password) {
+      return res.status(400).json({
+        success: false,
+        error: 'Email and password are required',
+        message: 'Please provide both email and password'
+      });
+    }
+
+    if (password.length < 6) {
+      return res.status(400).json({
+        success: false,
+        error: 'Password too short',
+        message: 'Password must be at least 6 characters long'
+      });
+    }
+
+    // Check if user already exists
+    const existingUserResult = await userService.getUserByEmail(email);
+    if (existingUserResult.success) {
+      return res.status(400).json({
+        success: false,
+        error: 'User already exists',
+        message: 'An account with this email already exists. Please sign in instead.'
+      });
+    }
+
+    // Create new user
+    console.log(`Creating new user for email: ${email}`);
+    const userData = {
+      email,
+      password,
+      name: name || '',
+      grade: grade || '',
+      interests: interests || [],
+      resume: null,
+      preferences: {
+        emailProvider: 'gmail',
+        notifications: true,
+        theme: 'light'
+      }
+    };
+    
+    const createResult = await userService.createUser(userData);
+    if (!createResult.success) {
+      throw new Error('Failed to create user');
+    }
+    
+    const user = createResult.user;
+    console.log(`✅ New user created: ${user.id}`);
+
+    // Create session
+    const session = await sessionService.createSession(user.id, 24); // 24 hours
+
+    // Set session cookie
+    res.cookie('sessionToken', session.session_token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      maxAge: 24 * 60 * 60 * 1000 // 24 hours
+    });
+
+    console.log(`✅ Session created for user ${user.id}`);
+
+    res.json({
+      success: true,
+      message: 'Account created successfully',
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        grade: user.grade,
+        interests: user.interests,
+        preferences: user.preferences
+      },
+      session: {
+        token: session.session_token,
+        expiresAt: session.expires_at
+      }
+    });
+
+  } catch (error) {
+    console.error('Signup error:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Signup failed',
+      message: error.message
+    });
+  }
+});
+
+// POST /api/auth/signin
+// Sign in existing user with email and password
+router.post('/signin', async (req, res) => {
+  try {
+    console.log('Signin request received');
+    
+    const { email, password } = req.body;
+
+    if (!email || !password) {
+      return res.status(400).json({
+        success: false,
+        error: 'Email and password are required',
+        message: 'Please provide both email and password'
+      });
+    }
+
+    // Authenticate user
+    const authResult = await userService.authenticateUser(email, password);
+    if (!authResult.success) {
+      return res.status(401).json({
+        success: false,
+        error: authResult.error,
+        message: authResult.message
+      });
+    }
+
+    const user = authResult.user;
+    console.log(`✅ User authenticated: ${user.id}`);
+
+    // Create session
+    const session = await sessionService.createSession(user.id, 24); // 24 hours
+
+    // Set session cookie
+    res.cookie('sessionToken', session.session_token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      maxAge: 24 * 60 * 60 * 1000 // 24 hours
+    });
+
+    console.log(`✅ Session created for user ${user.id}`);
+
+    res.json({
+      success: true,
+      message: 'Sign in successful',
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        grade: user.grade,
+        interests: user.interests,
+        preferences: user.preferences
+      },
+      session: {
+        token: session.session_token,
+        expiresAt: session.expires_at
+      }
+    });
+
+  } catch (error) {
+    console.error('Signin error:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Signin failed',
+      message: error.message
+    });
+  }
+});
+
+// POST /api/auth/login (legacy - for backward compatibility)
+// Login user and create session (supports both password and passwordless)
 router.post('/login', async (req, res) => {
   try {
     console.log('Login request received');
     
-    const { email, name, grade, interests } = req.body;
+    const { email, password, name, grade, interests } = req.body;
 
     if (!email) {
       return res.status(400).json({
@@ -20,46 +187,58 @@ router.post('/login', async (req, res) => {
       });
     }
 
-    // Check if user exists, create if not
-    let user;
-    try {
-      // Try to find existing user by email
-      const existingUsers = await userService.getAllUsers();
-      user = existingUsers.find(u => u.email === email);
-      
-      if (!user) {
-        // Create new user
-        console.log(`Creating new user for email: ${email}`);
-        const userData = {
-          email,
-          name: name || '',
-          grade: grade || '',
-          interests: interests || [],
-          resume: null,
-          preferences: {
-            emailProvider: 'gmail',
-            notifications: true,
-            theme: 'light'
-          }
-        };
-        
-        const createResult = await userService.createUser(userData);
-        if (!createResult.success) {
-          throw new Error('Failed to create user');
-        }
-        
-        user = createResult.user;
-        console.log(`✅ New user created: ${user.id}`);
-      } else {
-        console.log(`✅ Existing user found: ${user.id}`);
+    // If password is provided, use signin flow
+    if (password) {
+      const authResult = await userService.authenticateUser(email, password);
+      if (!authResult.success) {
+        return res.status(401).json({
+          success: false,
+          error: authResult.error,
+          message: authResult.message
+        });
       }
-    } catch (userError) {
-      console.error('User creation/retrieval failed:', userError);
-      return res.status(500).json({
-        success: false,
-        error: 'User authentication failed',
-        message: 'Unable to authenticate user'
-      });
+      var user = authResult.user;
+    } else {
+      // Legacy passwordless flow - check if user exists, create if not
+      try {
+        // Try to find existing user by email
+        const existingUsers = await userService.getAllUsers();
+        user = existingUsers.find(u => u.email === email);
+        
+        if (!user) {
+          // Create new user
+          console.log(`Creating new user for email: ${email}`);
+          const userData = {
+            email,
+            name: name || '',
+            grade: grade || '',
+            interests: interests || [],
+            resume: null,
+            preferences: {
+              emailProvider: 'gmail',
+              notifications: true,
+              theme: 'light'
+            }
+          };
+          
+          const createResult = await userService.createUser(userData);
+          if (!createResult.success) {
+            throw new Error('Failed to create user');
+          }
+          
+          user = createResult.user;
+          console.log(`✅ New user created: ${user.id}`);
+        } else {
+          console.log(`✅ Existing user found: ${user.id}`);
+        }
+      } catch (userError) {
+        console.error('User creation/retrieval failed:', userError);
+        return res.status(500).json({
+          success: false,
+          error: 'User authentication failed',
+          message: 'Unable to authenticate user'
+        });
+      }
     }
 
     // Create session
@@ -345,6 +524,37 @@ router.get('/status', optionalAuth, async (req, res) => {
     res.status(500).json({
       success: false,
       error: 'Auth status check failed',
+      message: error.message
+    });
+  }
+});
+
+// GET /api/auth/debug
+// Debug endpoint to check session service status
+router.get('/debug', (req, res) => {
+  try {
+    const sessionService = require('../services/sessionService');
+    const supabaseService = require('../services/supabaseService');
+    
+    res.json({
+      success: true,
+      sessionService: {
+        useDatabase: sessionService.useDatabase,
+        sessionsCount: sessionService.sessions.size,
+        sessions: Array.from(sessionService.sessions.keys()).map(key => ({
+          token: key.substring(0, 8) + '...',
+          userId: sessionService.sessions.get(key)?.user_id
+        }))
+      },
+      supabaseService: {
+        isConnected: supabaseService.isConnected
+      }
+    });
+  } catch (error) {
+    console.error('Debug endpoint error:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Debug endpoint failed',
       message: error.message
     });
   }

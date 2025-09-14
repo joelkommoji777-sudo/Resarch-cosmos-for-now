@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const bcrypt = require('bcrypt');
 const supabaseService = require('./supabaseService');
 
 class UserService {
@@ -26,9 +27,18 @@ class UserService {
         await new Promise(resolve => setTimeout(resolve, 1500));
       }
 
+      // Hash password if provided
+      let hashedPassword = null;
+      if (userData.password) {
+        hashedPassword = await bcrypt.hash(userData.password, 12);
+      }
+
       if (this.useDatabase) {
         // Use Supabase database
-        const dbUser = await supabaseService.createUser(userData);
+        const dbUser = await supabaseService.createUser({
+          ...userData,
+          password: hashedPassword
+        });
         if (dbUser) {
           // Also store in memory for fast access
           this.users.set(dbUser.id, dbUser);
@@ -41,10 +51,11 @@ class UserService {
       }
 
       // Fallback to in-memory storage
-      const userId = this.generateUserId();
+      const userId = userData.id || this.generateUserId();
       const user = {
         id: userId,
         email: userData.email,
+        password: hashedPassword,
         name: userData.name,
         grade: userData.grade,
         interests: userData.interests || [],
@@ -634,6 +645,131 @@ class UserService {
         status: 'unhealthy',
         error: error.message,
         timestamp: new Date().toISOString()
+      };
+    }
+  }
+
+  async getAllUsers() {
+    try {
+      if (this.useDatabase) {
+        // Get users from database
+        const dbUsers = await supabaseService.getAllUsers();
+        return dbUsers;
+      } else {
+        // Get users from memory
+        return Array.from(this.users.values());
+      }
+    } catch (error) {
+      console.error('Get all users failed:', error);
+      return [];
+    }
+  }
+
+  // Authentication methods
+  async authenticateUser(email, password) {
+    try {
+      console.log(`🔐 Attempting to authenticate user: ${email}`);
+      
+      // Find user by email
+      const users = await this.getAllUsers();
+      const user = users.find(u => u.email === email);
+      
+      if (!user) {
+        console.log(`❌ User not found: ${email}`);
+        return {
+          success: false,
+          error: 'Invalid credentials',
+          message: 'Email or password is incorrect'
+        };
+      }
+
+      // Check if user has a password set
+      if (!user.password) {
+        console.log(`❌ User has no password set: ${email}`);
+        return {
+          success: false,
+          error: 'No password set',
+          message: 'Please set up a password for your account'
+        };
+      }
+
+      // Verify password
+      const isValidPassword = await bcrypt.compare(password, user.password);
+      if (!isValidPassword) {
+        console.log(`❌ Invalid password for user: ${email}`);
+        return {
+          success: false,
+          error: 'Invalid credentials',
+          message: 'Email or password is incorrect'
+        };
+      }
+
+      console.log(`✅ User authenticated successfully: ${email}`);
+      return {
+        success: true,
+        user: user
+      };
+
+    } catch (error) {
+      console.error('User authentication failed:', error);
+      return {
+        success: false,
+        error: 'Authentication failed',
+        message: 'An error occurred during authentication'
+      };
+    }
+  }
+
+  async getUserByEmail(email) {
+    try {
+      const users = await this.getAllUsers();
+      const user = users.find(u => u.email === email);
+      
+      if (!user) {
+        return {
+          success: false,
+          error: 'User not found',
+          message: 'No user found with this email address'
+        };
+      }
+
+      return {
+        success: true,
+        user: user
+      };
+
+    } catch (error) {
+      console.error('Get user by email failed:', error);
+      return {
+        success: false,
+        error: 'User lookup failed',
+        message: 'An error occurred while looking up the user'
+      };
+    }
+  }
+
+  async updatePassword(userId, newPassword) {
+    try {
+      const hashedPassword = await bcrypt.hash(newPassword, 12);
+      
+      const result = await this.updateUser(userId, { password: hashedPassword });
+      
+      if (result.success) {
+        console.log(`✅ Password updated for user: ${userId}`);
+        return {
+          success: true,
+          message: 'Password updated successfully'
+        };
+      } else {
+        throw new Error('Failed to update password');
+      }
+
+    } catch (error) {
+      console.error('Password update failed:', error);
+      return {
+        success: false,
+        error: 'Password update failed',
+        message: 'An error occurred while updating the password'
       };
     }
   }
